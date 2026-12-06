@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixes
+- 🐛 The overlay renders inside its own shadow root, so a host page's CSS can no longer restyle it. On pages with global `button{}` or utility `.on{}` rules, the LOOK flyout's selected Hover / Layout / Dock options showed as big white boxes with bold left-aligned text spilling out of the control. The host element is also reset with `all: initial`, so inherited page fonts and colours stop at the overlay (overlay)
+
 ## [0.9.2] - 2026-11-11
 
 ### Fixes
