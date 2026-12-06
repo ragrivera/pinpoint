@@ -68,7 +68,7 @@
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ pins: state.pins, general: state.general, panelPos: state.panelPos, collapsed: state.collapsed, size: state.size, popSize: state.popSize, hintOpen: state.hintOpen })); } catch (e) {} };
 
   const css = `
-  :root{--dr-g:16,20,26;--dr-w:255,255,255;--dr-fg:#eef3f7;--dr-fg2:#aeb7c2;--dr-fg3:#6f7783;--dr-fg3b:#8a94a0;--dr-on-bg:#dfe6ec;--dr-on-fg:#0c1116}
+  :host{--dr-g:16,20,26;--dr-w:255,255,255;--dr-fg:#eef3f7;--dr-fg2:#aeb7c2;--dr-fg3:#6f7783;--dr-fg3b:#8a94a0;--dr-on-bg:#dfe6ec;--dr-on-fg:#0c1116}
   .dr-canvas{position:fixed;inset:0;z-index:2147483590;cursor:crosshair;display:none}
   .dr-canvas.on{display:block}
   .dr-hover{position:fixed;pointer-events:none;border:2px dashed #ff5a5f;background:rgba(255,90,95,.08);border-radius:4px;z-index:2147483591;display:none}
@@ -277,16 +277,26 @@
   .dr-sn .t .mn:hover{background:rgba(var(--dr-w),.08);color:var(--dr-fg)}
   .dr-sn .t.err{border-color:rgba(255,90,95,.45)}.dr-sn .t.ok .bar i{width:100%}
   .dr-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483601;background:#1d2229;color:#fff;padding:10px 16px;border-radius:999px;font:600 13px system-ui,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,.35)}
-  /* Host form-control guard. No shadow DOM, so a host's global control rule can out-rank ours: OrgSpace's
-     body:not(:has(.hal-app)) :is(input,select,textarea) sets min-height:44px + font-size:16px at (0,4,2), beating
-     (0,3,0) rules here. :not(#_pp) adds id weight (1,x,x) so each control re-asserts its own box + type. */
+  /* Form-control guard. The shadow root below already keeps page rules out; these stay as a second line in case
+     the overlay is ever mounted without one. OrgSpace's body:not(:has(.hal-app)) :is(input,select,textarea) sets
+     min-height:44px + font-size:16px at (0,4,2); :not(#_pp) adds id weight (1,x,x) so each control re-asserts its own box + type. */
   .dr-pop textarea:not(#_pp){font:13px/1.4 system-ui,sans-serif;letter-spacing:normal;text-transform:none;padding:8px 10px;min-height:64px;height:auto;max-height:none}
   .dr-pop textarea.fix:not(#_pp){min-height:44px}
   .dr-fp-bd textarea:not(#_pp){font:12px/1.4 system-ui,sans-serif;letter-spacing:normal;text-transform:none;padding:8px 10px;min-height:56px;height:auto;max-height:none}
   .dr-dock-fly input[type=range]:not(#_pp){padding:0;margin:0;min-height:auto;height:24px;max-height:none}
   .dr-dock-fly .tints input[type=color]:not(#_pp){padding:0;width:26px;min-height:auto;height:26px;max-height:none}
   .dr-dock-fly .tints .hex:not(#_pp){font:11px ui-monospace,Menlo,monospace;letter-spacing:normal;text-transform:none;padding:0 7px;width:68px;min-height:auto;height:26px;max-height:none}`;
-  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  // Everything the overlay draws lives in one shadow root, so no page rule (a global `button{}`, a utility `.on{}`)
+  // can reach it. The host element is a custom tag no page selector names, reset with all:initial !important inline
+  // so inherited page styles (font, color, letter-spacing) stop at the boundary, and fixed at 0×0 so it never takes
+  // part in the page's layout. Events from inside the root reach window/document listeners retargeted to the host,
+  // so those listeners read the real target with evTarget().
+  const host = document.createElement('pinpoint-overlay');
+  host.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;top:0!important;left:0!important;width:0!important;height:0!important;margin:0!important;padding:0!important;border:0!important;overflow:visible!important;z-index:2147483647!important;pointer-events:auto!important;visibility:visible!important;opacity:1!important;transform:none!important;filter:none!important;contain:none!important;font:13px/1.45 system-ui,-apple-system,sans-serif!important;color:#e8edf2!important;text-align:left!important;direction:ltr!important';
+  const root = host.attachShadow({ mode: 'open' });
+  const evTarget = (e) => { const p = e.composedPath ? e.composedPath() : null; return p && p.length ? p[0] : e.target; };
+  const st = document.createElement('style'); st.textContent = css; root.appendChild(st);
+  document.body.appendChild(host);
 
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const ico = (d, w) => `<svg viewBox="0 0 24 24" width="${w || 13}" height="${w || 13}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -295,7 +305,7 @@
   const hover = el('div', 'dr-hover');
   const layer = el('div'); // pins + rects live here (fixed-position children)
   const panel = el('div', 'dr-fp');
-  document.body.append(canvas, hover, layer, panel);
+  root.append(canvas, hover, layer, panel);
 
   // ── helpers ──
   const cssPath = (node) => {
@@ -311,8 +321,7 @@
     }
     return parts.join(' > ');
   };
-  const OVERLAY_SEL = '.dr-fp,.dr-pop,.dr-pin,.dr-dock,.dr-dock-fly,.dr-chat';
-  const under = (x, y) => { canvas.style.pointerEvents = 'none'; const n = document.elementFromPoint(x, y); canvas.style.pointerEvents = ''; return n && !n.closest(OVERLAY_SEL) ? n : null; };
+  const under = (x, y) => { canvas.style.pointerEvents = 'none'; const n = document.elementFromPoint(x, y); canvas.style.pointerEvents = ''; return n && n !== host ? n : null; }; // any overlay node hit-tests as the host
   const appState = () => { try { return typeof window.__designReviewState === 'function' ? window.__designReviewState() : window.__designReviewState || null; } catch (e) { return null; } };
   // ── sonner: ONE container at the bottom-right — a draggable header (PROGRESS · n active · x/y)
   // that folds the whole stack to a pill, holding a tile per sent batch. Each tile polls
@@ -329,7 +338,7 @@
   const sn = el('div', 'dr-sn empty'), snHd = el('div', 'hd'), snLs = el('div', 'ls');
   const snSum = el('span', 'sum'), snMn = el('button', 'ic', '–'), snX = el('button', 'ic', '×');
   snX.title = 'Hide progress (bring it back from the dock, or by sending new pins)';
-  snHd.append(el('span', 'dr-grip', '⋮⋮'), el('b', '', 'Progress'), snSum, snMn, snX); sn.append(snHd, snLs); document.body.appendChild(sn);
+  snHd.append(el('span', 'dr-grip', '⋮⋮'), el('b', '', 'Progress'), snSum, snMn, snX); sn.append(snHd, snLs); root.appendChild(sn);
   let snHover = false, snReady = false, snOpacity = 1, snHoverOpacity = 1, snHidden = false; // driven by the dock chip via the overlay registry
   sn.addEventListener('pointerenter', () => { snHover = true; snApply(); });
   sn.addEventListener('pointerleave', () => { snHover = false; snApply(); });
@@ -659,7 +668,7 @@
     // Place beside the selection: right → left → below → above, using the popover's REAL size
     // (measured after mount, visibility hidden). A fixed guess pinned it into the corner whenever
     // the selection touched the viewport edge — and on top of the very thing being annotated.
-    pop.style.visibility = 'hidden'; document.body.appendChild(pop);
+    pop.style.visibility = 'hidden'; root.appendChild(pop);
     // The popover is part of the review overlay: it takes the panel's opacity / hover-full
     // behaviour and the global Look (size, blur, tint via the --dr-* tokens) — see popApply.
     Object.assign(pop.style, { width: state.popSize.w + 'px', height: state.popSize.h ? state.popSize.h + 'px' : '' });
@@ -790,17 +799,18 @@
     // textareas or the panel's general note. Handled HERE because this capture
     // listener stopPropagation()s overlay keystrokes before they can reach any
     // handler on the textareas themselves.
+    const t = evTarget(e);
     if (chatRenameKey && chatRenameKey(e)) return; // an inline conversation rename owns Enter / Esc
     if (chatMenuClose && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatMenuClose(); return; } // the conversation menu closes before anything else reacts to Esc
     if (chatLb) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatLb(); } return; } // the image lightbox owns the keyboard while it is up
-    if (chatOpen && e.target instanceof Element && e.target.closest('.dr-chat')) {
+    if (chatOpen && t instanceof Element && t.closest('.dr-chat')) {
       if (chatSlashKey && chatSlashKey(e)) return; // the "/" picker owns ↑ ↓ Enter Tab Esc while it is open
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeChat(); return; }
-      if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('dr-chat-ta')) { e.preventDefault(); e.stopPropagation(); chatSubmit(); return; }
+      if (e.key === 'Enter' && !e.shiftKey && t.classList.contains('dr-chat-ta')) { e.preventDefault(); e.stopPropagation(); chatSubmit(); return; }
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || e.altKey) && isTextTarget(e.target) && inOverlay(e.target)) {
-      const inPop = pop && e.target.closest('.dr-pop');
-      const isGen = e.target.classList.contains('gen');
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || e.altKey) && isTextTarget(t) && inOverlay(t)) {
+      const inPop = pop && t.closest('.dr-pop');
+      const isGen = t.classList.contains('gen');
       if (inPop || isGen) {
         e.preventDefault(); e.stopPropagation();
         if (inPop && state.editing != null && state.pins[state.editing]) {
@@ -808,8 +818,8 @@
           p.comment = pop.querySelector('.c').value.trim(); p.fix = pop.querySelector('.fix').value.trim(); save();
           closePop();
         }
-        if (isGen) { state.general = e.target.value; save(); }
-        if (e.altKey && !e.metaKey && !e.ctrlKey) { if (isGen) e.target.blur(); }
+        if (isGen) { state.general = t.value; save(); }
+        if (e.altKey && !e.metaKey && !e.ctrlKey) { if (isGen) t.blur(); }
         else if (canSend()) send();
         return;
       }
@@ -817,16 +827,16 @@
     // Modifier combos belong to the browser/OS — Cmd/Ctrl+R reloads, Cmd+1-9 switches
     // tabs. Every overlay shortcut is a bare key, so anything held with a modifier
     // passes straight through instead of being preventDefault()ed away.
-    if (!isTextTarget(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!isTextTarget(t) && !e.metaKey && !e.ctrlKey && !e.altKey) {
       if (e.key === 'r' || e.key === 'R') { e.preventDefault(); toggle(); }
       else if ((e.key === 'c' || e.key === 'C') && BRAND.chat) { e.preventDefault(); toggleChat(); }
       else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); ovHideAll(); }
       else if (e.key === 'Escape') { if (chatOpen && !pop) closeChat(); else closePop(); }
       else if (/^[1-9]$/.test(e.key) && overlays[+e.key - 1]) { e.preventDefault(); flashChip(overlays[+e.key - 1]); cycle(overlays[+e.key - 1]); }
     }
-    if (inOverlay(e.target)) e.stopPropagation();
+    if (inOverlay(t)) e.stopPropagation();
   }, true);
-  ['keypress', 'keyup'].forEach((t) => window.addEventListener(t, (e) => { if (inOverlay(e.target)) e.stopPropagation(); }, true));
+  ['keypress', 'keyup'].forEach((t) => window.addEventListener(t, (e) => { if (inOverlay(evTarget(e))) e.stopPropagation(); }, true));
 
   // ── overlay dock: one draggable strip with a chip per floating panel ──
   // Every overlay registers { id, name, getEl, place, setOpacity(idle, hover),
@@ -870,7 +880,7 @@
   // dock elements are created up front so register()/renderHub() can run before the
   // dock logic below is wired
   const dock = el('div', 'dr-dock'), dockTip = el('div', 'dr-dock-tip'), dockFly = el('div', 'dr-dock-fly');
-  document.body.append(dock, dockTip, dockFly);
+  root.append(dock, dockTip, dockFly);
   if (!ovSettings.dock) ovSettings.dock = { edge: 'bottom', pos: null, mini: false, opacity: 1 };
   if (ovSettings.dock.opacity == null) ovSettings.dock.opacity = 1;
   let flyOpen = false, dockReady = false;
@@ -951,7 +961,7 @@
   const applyTint = () => {
     const rgb = hexRgb(ovSettings.look.tint) || [16, 20, 26];
     const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-    const t = lum > 0.55 ? LIGHT_FG : DARK_FG, r = document.documentElement.style;
+    const t = lum > 0.55 ? LIGHT_FG : DARK_FG, r = host.style;
     r.setProperty('--dr-g', rgb.join(',')); r.setProperty('--dr-w', t.w); r.setProperty('--dr-fg', t.fg); r.setProperty('--dr-fg2', t.fg2); r.setProperty('--dr-fg3', t.fg3); r.setProperty('--dr-fg3b', t.fg3b); r.setProperty('--dr-on-bg', t.onBg); r.setProperty('--dr-on-fg', t.onFg);
   };
   if (!hexRgb(ovSettings.look.tint)) ovSettings.look.tint = '#10141a';
@@ -1186,8 +1196,9 @@
     ovSave();
   });
   document.addEventListener('pointerdown', (e) => {
-    if (flyOpen && e.target instanceof Element && !e.target.closest('.dr-dock,.dr-dock-fly')) { flyOpen = false; renderHub(); }
-    if (chatMenuClose && e.target instanceof Element && !e.target.closest('.dr-chat-sel,.dr-chat-mw')) chatMenuClose();
+    const t = evTarget(e);
+    if (flyOpen && t instanceof Element && !t.closest('.dr-dock,.dr-dock-fly')) { flyOpen = false; renderHub(); }
+    if (chatMenuClose && t instanceof Element && !t.closest('.dr-chat-sel,.dr-chat-mw')) chatMenuClose();
   }, true);
   window.addEventListener('resize', () => { placeDock(); placePanel(); snPlace(); });
   dockReady = true; renderHub();
@@ -1644,7 +1655,7 @@
   function chatBtn() { const b = el('button', 'dr-fp-min dr-chat-btn', '💬'); b.title = 'Chat with the worker (C)'; b.setAttribute('aria-label', 'Chat'); b.onclick = (e) => { e.stopPropagation(); toggleChat(); }; b.addEventListener('pointerdown', (e) => e.stopPropagation()); return b; }
   function buildChat() {
     if (chatEl || !BRAND.chat) return;
-    const st2 = document.createElement('style'); st2.textContent = chatCss; document.head.appendChild(st2);
+    const st2 = document.createElement('style'); st2.textContent = chatCss; root.appendChild(st2);
     chatEl = el('div', 'dr-chat'); chatEl.style.width = chatW + 'px';
     chatEl.addEventListener('pointerenter', () => { chatHover = true; chatApply(); });
     chatEl.addEventListener('pointerleave', () => { chatHover = false; chatApply(); });
@@ -1756,7 +1767,7 @@
     slash.addEventListener('pointerdown', (e) => { e.preventDefault(); const it = e.target.closest('.it'); if (it && slashRows[+it.dataset.i]) slashPick(slashRows[+it.dataset.i].name); });
     slash.addEventListener('pointermove', (e) => { const it = e.target.closest('.it'); if (it && +it.dataset.i !== slashIdx) { slashIdx = +it.dataset.i; slashRender(); } });
     chatSlashKey = (e) => {
-      if (slash.style.display === 'none' || e.target !== chatTa) return false;
+      if (slash.style.display === 'none' || evTarget(e) !== chatTa) return false;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!slashRows.length) return false; slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : slashRows.length - 1)) % slashRows.length; slashRender(); }
       else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { if (!slashRows.length) return false; slashPick(slashRows[slashIdx].name); }
       else if (e.key === 'Escape') slashClose();
@@ -1820,9 +1831,9 @@
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
     const ver = el('button', 'dr-chat-ver'); ver.type = 'button'; ver.onclick = checkUpdateNow; chatEl._ver = ver; hint.append(ver); verSync(); // the pinpoint version this drawer talks to, bottom right; a click checks for updates now
-    chatEl.append(rz, hd, bar, updw, chatLs, chatSt, stage, inp, hint); document.body.appendChild(chatEl); renderChatPins(); chatApply();
+    chatEl.append(rz, hd, bar, updw, chatLs, chatSt, stage, inp, hint); root.appendChild(chatEl); renderChatPins(); chatApply();
   }
-  // Full-screen preview of a transcript screenshot. Lives on document.body (outside the scaled drawer);
+  // Full-screen preview of a transcript screenshot. Lives at the shadow root's top level (outside the scaled drawer);
   // click anywhere or Esc closes it, the caption keeps an "open" link for the raw file.
   function openLightbox(src, name, from) {
     if (chatLb) chatLb();
@@ -1839,7 +1850,7 @@
       chatApply(); if (chatOpen && chatTa) chatTa.focus({ preventScroll: true });
     };
     lb.addEventListener('click', (e) => { if (!(e.target instanceof HTMLAnchorElement)) close(); });
-    chatLb = close; chatApply(); document.body.appendChild(lb);
+    chatLb = close; chatApply(); root.appendChild(lb);
     // FLIP: start the image at the clicked thumbnail (uniform scale about its centre), then let it glide into place.
     const grow = () => {
       const to = img.getBoundingClientRect(), ok = from && to.width && to.height;

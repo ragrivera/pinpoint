@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-// The overlay injects its CSS as plain strings into the host page (no shadow DOM), so a host's
-// global form-control rule can out-rank it. OrgSpace's
+// The overlay renders inside its own shadow root (see the shadow-root tests below), so host CSS
+// cannot reach it. The form-control guards predate that and stay as a second line of defence. OrgSpace's
 //   body:not(:has(.hal-app)) :is(input:not(...), select, textarea) { min-height:44px; font-size:16px }
 // is specificity (0,4,2) and beat `.dr-chat .m .qi` (0,3,0). Every overlay control therefore needs
 // a guard rule carrying an id-weight booster that re-asserts the properties hosts override.
@@ -54,5 +54,29 @@ describe('overlay form controls vs host CSS', () => {
     for (const m of src.matchAll(/createElement\('(?:input|textarea|select)'\);[^\n]*?className = '([\w-]+)'/g)) classes.add(m[1]);
     expect([...classes].sort()).toEqual(Object.keys(COVERS).sort()); // a new control must join COVERS (and get a guard)
     for (const c of classes) expect(Object.keys(guarded(COVERS[c])).length).toBeGreaterThan(0);
+  });
+});
+
+describe('overlay shadow root', () => {
+  test('mounts one host element with a shadow root and an all:initial reset', () => {
+    expect(src).toContain("document.createElement('pinpoint-overlay')");
+    expect(src).toMatch(/host\.attachShadow\(\{ mode: 'open' \}\)/);
+    expect(src).toMatch(/host\.style\.cssText = 'all:initial!important;/);
+  });
+  test('styles and overlay nodes go into the shadow root, never the page', () => {
+    expect(src).not.toMatch(/document\.head\.append/);
+    expect(src).not.toMatch(/:root\s*\{/); // custom properties are declared on :host
+    // the only nodes still put on document.body: the host itself and the clipboard fallback's throwaway textarea
+    const onBody = [...src.matchAll(/document\.body\.append(?:Child)?\(([^)]*)\)/g)].map((m) => m[1]);
+    expect(onBody.sort()).toEqual(['host', 'ta', 'ta']);
+  });
+  test('window and document listeners read the real target across the shadow boundary', () => {
+    const start = src.indexOf("window.addEventListener('keydown'");
+    const keydown = src.slice(start, src.indexOf('}, true);', start));
+    expect(keydown).toContain('const t = evTarget(e);');
+    expect(keydown).not.toContain('e.target');
+    const pd = src.slice(src.indexOf("document.addEventListener('pointerdown'"), src.indexOf("window.addEventListener('resize'"));
+    expect(pd).toContain('evTarget(e)');
+    expect(pd).not.toContain('e.target');
   });
 });
